@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Marshie May + Patchcatch Yarn Juggle</title>
+  <style>
+    :root {
+      --bg-top: #fff2e6;
+      --bg-bottom: #ffe0ef;
+      --ink: #2e2330;
+      --card: rgba(255, 255, 255, 0.72);
+      --accent: #ff8f8f;
+      --accent-2: #6bb7ff;
+      --mint: #72d8bc;
+      --btn: #fff6d8;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Trebuchet MS", "Avenir Next", "Gill Sans", sans-serif;
+      color: var(--ink);
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 20% 20%, #ffffff66 0 12%, transparent 13%),
+        radial-gradient(circle at 80% 15%, #ffffff66 0 10%, transparent 11%),
+        radial-gradient(circle at 72% 68%, #ffd5e655 0 13%, transparent 14%),
+        linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+      display: grid;
+      place-items: center;
+      padding: 12px;
+    }
+
+    .game-shell {
+      width: min(980px, 100%);
+      background: var(--card);
+      border: 3px solid #ffffffaa;
+      border-radius: 20px;
+      padding: 12px;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 15px 35px #d58cab44;
+    }
+
+    .top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+
+    .title {
+      font-size: clamp(1.1rem, 1rem + 1.5vw, 1.8rem);
+      margin: 0;
+      letter-spacing: 0.02em;
+    }
+
+    .pill {
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 2px solid #fff;
+      background: #ffffff9a;
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+
+    canvas {
+      width: 100%;
+      max-width: 100%;
+      height: auto;
+      border-radius: 16px;
+      border: 2px solid #fff;
+      background: linear-gradient(180deg, #ffe2a6 0%, #ffd3e6 100%);
+      display: block;
+      touch-action: none;
+      user-select: none;
+    }
+
+    .hud {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .hint {
+      margin: 0;
+      font-size: 0.92rem;
+    }
+
+    .mobile-controls {
+      display: none;
+      gap: 8px;
+      justify-content: end;
+    }
+
+    .mobile-controls button {
+      min-width: 52px;
+      min-height: 44px;
+      border-radius: 12px;
+      border: 2px solid #fff;
+      background: var(--btn);
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 1rem;
+      box-shadow: 0 2px 0 #debea0;
+      touch-action: manipulation;
+    }
+
+    .mobile-controls button:active {
+      transform: translateY(1px);
+      box-shadow: 0 1px 0 #debea0;
+    }
+
+    @media (max-width: 780px) {
+      .hud {
+        grid-template-columns: 1fr;
+      }
+
+      .mobile-controls {
+        display: flex;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="game-shell">
+    <div class="top-row">
+      <h1 class="title">Marshie May + Patchcatch: Yarn Juggle</h1>
+      <div class="pill" id="scorePill">Juggles: 0 | Best: 0</div>
+    </div>
+    <canvas id="game" width="900" height="520" aria-label="Kitty yarn juggle game"></canvas>
+    <div class="hud">
+      <p class="hint" id="hint">
+        Move Marshie May with A/D or Left/Right. On phone, drag on canvas or use buttons.
+      </p>
+      <div class="mobile-controls">
+        <button id="leftBtn" type="button">Left</button>
+        <button id="rightBtn" type="button">Right</button>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scorePill = document.getElementById("scorePill");
+    const hint = document.getElementById("hint");
+    const leftBtn = document.getElementById("leftBtn");
+    const rightBtn = document.getElementById("rightBtn");
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const GROUND_Y = H - 66;
+    const MESSAGES = [
+      "Purr-fect rhythm!",
+      "Tiny paws, big talent.",
+      "Yarn tornado combo!",
+      "Whisker power unlocked.",
+      "So fluffy, so focused."
+    ];
+
+    const keys = {
+      left: false,
+      right: false
+    };
+
+    const state = {
+      score: 0,
+      best: 0,
+      lastMessage: "Keep the yarn in the air!",
+      messageTimer: 0,
+      particles: []
+    };
+
+    const marshie = {
+      name: "Marshie May",
+      x: W * 0.26,
+      y: GROUND_Y,
+      width: 106,
+      color: "#ffd8a8",
+      eye: "#5a3e2f",
+      speed: 390,
+      isPlayer: true,
+      targetX: W * 0.26
+    };
+
+    const patchcatch = {
+      name: "Patchcatch",
+      x: W * 0.74,
+      y: GROUND_Y,
+      width: 108,
+      color: "#f5f5f5",
+      patch: "#4f5968",
+      eye: "#2f3340",
+      speed: 300,
+      isPlayer: false,
+      targetX: W * 0.74
+    };
+
+    const ball = {
+      x: W * 0.5,
+      y: H * 0.33,
+      r: 15,
+      vx: 170,
+      vy: -250
+    };
+
+    let dragActive = false;
+    let lastTime = performance.now();
+
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+
+    function randomBetween(min, max) {
+      return min + Math.random() * (max - min);
+    }
+
+    function resetBall() {
+      ball.x = W * 0.5 + randomBetween(-100, 100);
+      ball.y = H * 0.35;
+      ball.vx = (Math.random() < 0.5 ? -1 : 1) * randomBetween(130, 240);
+      ball.vy = -randomBetween(220, 300);
+    }
+
+    function burst(x, y, tint) {
+      for (let i = 0; i < 14; i += 1) {
+        state.particles.push({
+          x,
+          y,
+          vx: randomBetween(-180, 180),
+          vy: randomBetween(-220, -60),
+          life: randomBetween(0.5, 0.95),
+          size: randomBetween(2.5, 5.2),
+          color: tint
+        });
+      }
+    }
+
+    function miss() {
+      state.best = Math.max(state.best, state.score);
+      state.score = 0;
+      state.lastMessage = "Oops, yarn escaped. Reel it back in!";
+      state.messageTimer = 2.3;
+      resetBall();
+      updateHud();
+    }
+
+    function registerHit(cat) {
+      state.score += 1;
+      state.lastMessage = MESSAGES[Math.floor(Math.random() * MESSAGES.length)];
+      state.messageTimer = 1.2;
+      burst(ball.x, ball.y, cat.isPlayer ? "#ff9a9a" : "#88c6ff");
+      updateHud();
+    }
+
+    function updateHud() {
+      scorePill.textContent = `Juggles: ${state.score} | Best: ${state.best}`;
+    }
+
+    function updatePlayer(dt) {
+      let xMove = 0;
+      if (keys.left) xMove -= marshie.speed * dt;
+      if (keys.right) xMove += marshie.speed * dt;
+
+      if (dragActive) {
+        const delta = marshie.targetX - marshie.x;
+        marshie.x += clamp(delta, -marshie.speed * dt, marshie.speed * dt);
+      } else {
+        marshie.x += xMove;
+      }
+
+      marshie.x = clamp(marshie.x, 56, W * 0.5 - 66);
+    }
+
+    function updateAI(dt) {
+      const intercept =
+        ball.x + ball.vx * 0.23 + (ball.vy > 0 ? ball.vy * 0.05 : 0);
+      const target = clamp(intercept, W * 0.5 + 66, W - 56);
+      const delta = target - patchcatch.x;
+      patchcatch.x += clamp(delta, -patchcatch.speed * dt, patchcatch.speed * dt);
+    }
+
+    function hitTest(cat) {
+      const pawX = cat.x;
+      const pawY = cat.y - 42;
+      const pawR = 35;
+      const dx = ball.x - pawX;
+      const dy = ball.y - pawY;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+
+      if (ball.vy > 0 && dist < pawR + ball.r && ball.y < cat.y - 8) {
+        ball.y = pawY - pawR - ball.r;
+        ball.vy = -randomBetween(275, 340);
+        ball.vx += clamp(dx * 3.2, -150, 150);
+        ball.vx = clamp(ball.vx, -360, 360);
+        registerHit(cat);
+      }
+    }
+
+    function updateBall(dt) {
+      ball.vy += 510 * dt;
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+
+      if (ball.x < ball.r) {
+        ball.x = ball.r;
+        ball.vx = Math.abs(ball.vx) * 0.92;
+      } else if (ball.x > W - ball.r) {
+        ball.x = W - ball.r;
+        ball.vx = -Math.abs(ball.vx) * 0.92;
+      }
+
+      if (ball.y < ball.r) {
+        ball.y = ball.r;
+        ball.vy = Math.abs(ball.vy) * 0.84;
+      }
+
+      hitTest(marshie);
+      hitTest(patchcatch);
+
+      if (ball.y > H + 28) {
+        miss();
+      }
+    }
+
+    function updateParticles(dt) {
+      for (let i = state.particles.length - 1; i >= 0; i -= 1) {
+        const p = state.particles[i];
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 350 * dt;
+        if (p.life <= 0) state.particles.splice(i, 1);
+      }
+    }
+
+    function drawSky() {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "#ffe7af");
+      grad.addColorStop(1, "#ffc6e4");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "#ffffffa0";
+      ctx.beginPath();
+      ctx.ellipse(160, 95, 95, 36, 0, 0, Math.PI * 2);
+      ctx.ellipse(232, 110, 68, 26, 0, 0, Math.PI * 2);
+      ctx.ellipse(700, 90, 116, 41, 0, 0, Math.PI * 2);
+      ctx.ellipse(632, 112, 74, 30, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawGround() {
+      ctx.fillStyle = "#8ad6b2";
+      ctx.fillRect(0, GROUND_Y - 8, W, H - GROUND_Y + 8);
+
+      ctx.fillStyle = "#ffffff62";
+      for (let i = 0; i < W; i += 28) {
+        ctx.beginPath();
+        ctx.arc(i + 8, GROUND_Y + 8, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawCat(cat) {
+      const x = cat.x;
+      const y = cat.y;
+      const w = cat.width;
+      const bodyH = 76;
+      const bodyW = w;
+
+      ctx.save();
+      ctx.translate(x, y);
+
+      ctx.fillStyle = cat.color;
+      if (!cat.isPlayer) {
+        ctx.strokeStyle = "#d5d5d5";
+        ctx.lineWidth = 2;
+      }
+
+      ctx.beginPath();
+      ctx.roundRect(-bodyW / 2, -bodyH, bodyW, bodyH, 28);
+      ctx.fill();
+      if (!cat.isPlayer) ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(-bodyW / 2 + 15, -bodyH + 6);
+      ctx.lineTo(-bodyW / 2 + 36, -bodyH - 24);
+      ctx.lineTo(-bodyW / 2 + 50, -bodyH + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(bodyW / 2 - 15, -bodyH + 6);
+      ctx.lineTo(bodyW / 2 - 36, -bodyH - 24);
+      ctx.lineTo(bodyW / 2 - 50, -bodyH + 8);
+      ctx.closePath();
+      ctx.fill();
+
+      if (!cat.isPlayer) {
+        ctx.fillStyle = cat.patch;
+        ctx.beginPath();
+        ctx.ellipse(-14, -44, 16, 12, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = cat.eye;
+      ctx.beginPath();
+      ctx.ellipse(-15, -42, 4, 6, 0, 0, Math.PI * 2);
+      ctx.ellipse(15, -42, 4, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#7b5960";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, -27, 10, 0.25, Math.PI - 0.25);
+      ctx.stroke();
+
+      ctx.fillStyle = "#fef4e7";
+      ctx.beginPath();
+      ctx.roundRect(-24, -17, 48, 18, 9);
+      ctx.fill();
+
+      ctx.fillStyle = "#f6b7bf";
+      ctx.beginPath();
+      ctx.arc(0, -31, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.ellipse(0, -42, 34, 23, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = cat.color;
+      ctx.beginPath();
+      ctx.roundRect(-29, -14, 20, 16, 8);
+      ctx.roundRect(9, -14, 20, 16, 8);
+      ctx.fill();
+
+      ctx.fillStyle = "#fff";
+      ctx.font = "700 15px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(cat.name, 0, 22);
+
+      ctx.restore();
+    }
+
+    function drawBall() {
+      ctx.save();
+      ctx.translate(ball.x, ball.y);
+      ctx.fillStyle = "#f5849d";
+      ctx.beginPath();
+      ctx.arc(0, 0, ball.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#ffe7ef";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, ball.r - 4, 0.2, Math.PI + 0.8);
+      ctx.arc(0, 0, ball.r - 6, Math.PI + 0.5, Math.PI * 2 - 0.3);
+      ctx.moveTo(-ball.r + 4, 0);
+      ctx.quadraticCurveTo(0, -5, ball.r - 3, 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawParticles() {
+      for (const p of state.particles) {
+        ctx.globalAlpha = clamp(p.life, 0, 1);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawCenterLine() {
+      ctx.strokeStyle = "#ffffff80";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 10]);
+      ctx.beginPath();
+      ctx.moveTo(W * 0.5, H * 0.18);
+      ctx.lineTo(W * 0.5, H - 56);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    function drawMessage() {
+      if (state.messageTimer <= 0) return;
+      const alpha = clamp(state.messageTimer / 1.25, 0, 1);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "#3f2b40";
+      ctx.font = "700 28px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(state.lastMessage, W * 0.5, 56);
+      ctx.globalAlpha = 1;
+    }
+
+    function render() {
+      drawSky();
+      drawGround();
+      drawCenterLine();
+      drawCat(marshie);
+      drawCat(patchcatch);
+      drawBall();
+      drawParticles();
+      drawMessage();
+    }
+
+    function tick(now) {
+      const dt = Math.min(0.032, (now - lastTime) / 1000);
+      lastTime = now;
+
+      updatePlayer(dt);
+      updateAI(dt);
+      updateBall(dt);
+      updateParticles(dt);
+      state.messageTimer = Math.max(0, state.messageTimer - dt);
+      render();
+
+      requestAnimationFrame(tick);
+    }
+
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "a" || event.key === "A" || event.key === "ArrowLeft") {
+        keys.left = true;
+      }
+      if (event.key === "d" || event.key === "D" || event.key === "ArrowRight") {
+        keys.right = true;
+      }
+    });
+
+    window.addEventListener("keyup", (event) => {
+      if (event.key === "a" || event.key === "A" || event.key === "ArrowLeft") {
+        keys.left = false;
+      }
+      if (event.key === "d" || event.key === "D" || event.key === "ArrowRight") {
+        keys.right = false;
+      }
+    });
+
+    function setMove(button, direction, active) {
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        keys[direction] = true;
+      });
+      button.addEventListener("pointerup", () => {
+        keys[direction] = false;
+      });
+      button.addEventListener("pointerleave", () => {
+        keys[direction] = false;
+      });
+      button.addEventListener("pointercancel", () => {
+        keys[direction] = false;
+      });
+    }
+
+    setMove(leftBtn, "left");
+    setMove(rightBtn, "right");
+
+    canvas.addEventListener("pointerdown", (event) => {
+      dragActive = true;
+      const rect = canvas.getBoundingClientRect();
+      const ratioX = W / rect.width;
+      marshie.targetX = clamp((event.clientX - rect.left) * ratioX, 56, W * 0.5 - 66);
+      canvas.setPointerCapture(event.pointerId);
+    });
+
+    canvas.addEventListener("pointermove", (event) => {
+      if (!dragActive) return;
+      const rect = canvas.getBoundingClientRect();
+      const ratioX = W / rect.width;
+      marshie.targetX = clamp((event.clientX - rect.left) * ratioX, 56, W * 0.5 - 66);
+    });
+
+    canvas.addEventListener("pointerup", (event) => {
+      dragActive = false;
+      canvas.releasePointerCapture(event.pointerId);
+    });
+
+    canvas.addEventListener("pointercancel", () => {
+      dragActive = false;
+    });
+
+    updateHud();
+    render();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
