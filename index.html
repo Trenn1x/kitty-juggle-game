@@ -172,6 +172,7 @@
         <div class="utility-controls">
           <button id="pauseBtn" type="button">Pause</button>
           <button id="restartBtn" type="button">Restart</button>
+          <button id="soundBtn" type="button">Sound: On</button>
         </div>
         <div class="mobile-controls">
           <button id="leftBtn" type="button">Left</button>
@@ -191,11 +192,13 @@
     const rightBtn = document.getElementById("rightBtn");
     const pauseBtn = document.getElementById("pauseBtn");
     const restartBtn = document.getElementById("restartBtn");
+    const soundBtn = document.getElementById("soundBtn");
 
     const W = canvas.width;
     const H = canvas.height;
     const GROUND_Y = H - 66;
     const STORAGE_KEY = "kitty-juggle-best-v2";
+    const SOUND_PREF_KEY = "kitty-juggle-sound-v1";
 
     const HIT_MESSAGES = [
       "Purr-fect rhythm!",
@@ -221,6 +224,18 @@
       messageTimer: 0,
       particles: [],
       timeSeconds: 0
+    };
+
+    const audio = {
+      ctx: null,
+      master: null,
+      musicGain: null,
+      sfxGain: null,
+      schedulerId: null,
+      stepIndex: 0,
+      nextStepTime: 0,
+      enabled: loadSoundPreference(),
+      supported: Boolean(window.AudioContext || window.webkitAudioContext)
     };
 
     const marshie = {
@@ -280,6 +295,224 @@
       }
     }
 
+    function loadSoundPreference() {
+      try {
+        const raw = window.localStorage.getItem(SOUND_PREF_KEY);
+        if (raw === null) return true;
+        return raw === "on";
+      } catch {
+        return true;
+      }
+    }
+
+    function saveSoundPreference(enabled) {
+      try {
+        window.localStorage.setItem(SOUND_PREF_KEY, enabled ? "on" : "off");
+      } catch {
+        // No-op if storage is blocked.
+      }
+    }
+
+    function ensureAudioContext() {
+      if (!audio.supported) return false;
+
+      if (!audio.ctx) {
+        const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+        audio.ctx = new AudioContextCtor();
+        audio.master = audio.ctx.createGain();
+        audio.musicGain = audio.ctx.createGain();
+        audio.sfxGain = audio.ctx.createGain();
+
+        audio.master.gain.value = 0.92;
+        audio.musicGain.gain.value = audio.enabled ? 1 : 0;
+        audio.sfxGain.gain.value = 0.92;
+
+        audio.musicGain.connect(audio.master);
+        audio.sfxGain.connect(audio.master);
+        audio.master.connect(audio.ctx.destination);
+
+        audio.nextStepTime = audio.ctx.currentTime + 0.05;
+        startMusicScheduler();
+      }
+
+      if (audio.ctx.state === "suspended") {
+        audio.ctx.resume();
+      }
+
+      return true;
+    }
+
+    function startMusicScheduler() {
+      if (!audio.ctx || audio.schedulerId) return;
+
+      const stepDuration = 60 / 142 / 2;
+      const melody = [
+        659.25, 783.99, 880, 783.99, 698.46, 783.99, 880, 987.77,
+        783.99, 659.25, 587.33, 659.25, 698.46, 783.99, 659.25, 587.33
+      ];
+      const bass = [261.63, 220, 196, 220, 261.63, 220, 196, 174.61];
+
+      audio.schedulerId = window.setInterval(() => {
+        if (!audio.ctx) return;
+
+        if (audio.nextStepTime < audio.ctx.currentTime - stepDuration) {
+          audio.nextStepTime = audio.ctx.currentTime + 0.05;
+        }
+
+        while (audio.nextStepTime < audio.ctx.currentTime + 0.2) {
+          if (audio.enabled) {
+            const note = melody[audio.stepIndex % melody.length];
+            const bassNote = bass[audio.stepIndex % bass.length];
+            playTone(audio.musicGain, {
+              frequency: note,
+              time: audio.nextStepTime,
+              duration: 0.17,
+              type: "triangle",
+              volume: 0.028
+            });
+            if (audio.stepIndex % 2 === 0) {
+              playTone(audio.musicGain, {
+                frequency: bassNote,
+                time: audio.nextStepTime,
+                duration: 0.28,
+                type: "sine",
+                volume: 0.017
+              });
+            }
+          }
+
+          audio.stepIndex += 1;
+          audio.nextStepTime += stepDuration;
+        }
+      }, 40);
+    }
+
+    function playTone(targetGain, options) {
+      if (!audio.ctx || !targetGain || !audio.enabled) return;
+
+      const {
+        frequency,
+        time = audio.ctx.currentTime,
+        duration = 0.12,
+        type = "triangle",
+        volume = 0.05,
+        detune = 0
+      } = options;
+
+      const osc = audio.ctx.createOscillator();
+      const gain = audio.ctx.createGain();
+      const endTime = time + duration;
+
+      osc.type = type;
+      osc.frequency.setValueAtTime(frequency, time);
+      osc.detune.setValueAtTime(detune, time);
+
+      gain.gain.setValueAtTime(0.0001, time);
+      gain.gain.exponentialRampToValueAtTime(volume, time + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+      osc.connect(gain);
+      gain.connect(targetGain);
+      osc.start(time);
+      osc.stop(endTime + 0.015);
+    }
+
+    function setAudioEnabled(enabled) {
+      audio.enabled = enabled && audio.supported;
+      saveSoundPreference(audio.enabled);
+
+      if (audio.enabled) {
+        ensureAudioContext();
+      }
+
+      if (audio.ctx && audio.musicGain) {
+        const now = audio.ctx.currentTime;
+        audio.musicGain.gain.cancelScheduledValues(now);
+        audio.musicGain.gain.setValueAtTime(audio.musicGain.gain.value, now);
+        audio.musicGain.gain.linearRampToValueAtTime(audio.enabled ? 1 : 0, now + 0.08);
+      }
+
+      updateHud();
+    }
+
+    function armAudio() {
+      if (!audio.enabled) return;
+      ensureAudioContext();
+    }
+
+    function toggleAudio() {
+      const nextEnabled = !audio.enabled;
+      setAudioEnabled(nextEnabled);
+      if (nextEnabled) {
+        armAudio();
+        playPauseSound(true);
+      }
+    }
+
+    function playStartSound() {
+      if (!audio.enabled) return;
+      if (!ensureAudioContext()) return;
+      const t = audio.ctx.currentTime;
+      playTone(audio.sfxGain, { frequency: 523.25, time: t, duration: 0.08, type: "triangle", volume: 0.045 });
+      playTone(audio.sfxGain, { frequency: 659.25, time: t + 0.07, duration: 0.08, type: "triangle", volume: 0.04 });
+      playTone(audio.sfxGain, { frequency: 783.99, time: t + 0.14, duration: 0.11, type: "triangle", volume: 0.038 });
+    }
+
+    function playHitSound() {
+      if (!audio.enabled) return;
+      if (!ensureAudioContext()) return;
+      const t = audio.ctx.currentTime;
+      const base = 580 + state.level * 12;
+      playTone(audio.sfxGain, { frequency: base, time: t, duration: 0.07, type: "square", volume: 0.034 });
+      playTone(audio.sfxGain, { frequency: base * 1.3, time: t + 0.04, duration: 0.09, type: "triangle", volume: 0.028 });
+    }
+
+    function playComboSound() {
+      if (!audio.enabled) return;
+      if (!ensureAudioContext()) return;
+      const t = audio.ctx.currentTime;
+      playTone(audio.sfxGain, { frequency: 659.25, time: t, duration: 0.07, type: "triangle", volume: 0.04 });
+      playTone(audio.sfxGain, { frequency: 783.99, time: t + 0.06, duration: 0.08, type: "triangle", volume: 0.037 });
+      playTone(audio.sfxGain, { frequency: 987.77, time: t + 0.12, duration: 0.11, type: "triangle", volume: 0.034 });
+    }
+
+    function playLevelUpSound() {
+      if (!audio.enabled) return;
+      if (!ensureAudioContext()) return;
+      const t = audio.ctx.currentTime;
+      playTone(audio.sfxGain, { frequency: 523.25, time: t, duration: 0.08, type: "triangle", volume: 0.034 });
+      playTone(audio.sfxGain, { frequency: 659.25, time: t + 0.06, duration: 0.08, type: "triangle", volume: 0.034 });
+      playTone(audio.sfxGain, { frequency: 783.99, time: t + 0.12, duration: 0.09, type: "triangle", volume: 0.032 });
+      playTone(audio.sfxGain, { frequency: 1046.5, time: t + 0.18, duration: 0.13, type: "triangle", volume: 0.03 });
+    }
+
+    function playMissSound(gameOver) {
+      if (!audio.enabled) return;
+      if (!ensureAudioContext()) return;
+      const t = audio.ctx.currentTime;
+      if (!gameOver) {
+        playTone(audio.sfxGain, { frequency: 392, time: t, duration: 0.09, type: "sawtooth", volume: 0.026 });
+        playTone(audio.sfxGain, { frequency: 294, time: t + 0.08, duration: 0.14, type: "triangle", volume: 0.025 });
+        return;
+      }
+      playTone(audio.sfxGain, { frequency: 392, time: t, duration: 0.1, type: "triangle", volume: 0.028 });
+      playTone(audio.sfxGain, { frequency: 329.63, time: t + 0.1, duration: 0.11, type: "triangle", volume: 0.027 });
+      playTone(audio.sfxGain, { frequency: 261.63, time: t + 0.22, duration: 0.16, type: "triangle", volume: 0.026 });
+    }
+
+    function playPauseSound(resume) {
+      if (!audio.enabled) return;
+      if (!ensureAudioContext()) return;
+      const t = audio.ctx.currentTime;
+      if (resume) {
+        playTone(audio.sfxGain, { frequency: 698.46, time: t, duration: 0.06, type: "triangle", volume: 0.03 });
+        playTone(audio.sfxGain, { frequency: 880, time: t + 0.05, duration: 0.08, type: "triangle", volume: 0.028 });
+      } else {
+        playTone(audio.sfxGain, { frequency: 554.37, time: t, duration: 0.07, type: "triangle", volume: 0.03 });
+        playTone(audio.sfxGain, { frequency: 440, time: t + 0.05, duration: 0.09, type: "triangle", volume: 0.028 });
+      }
+    }
+
     function clamp(value, min, max) {
       return Math.max(min, Math.min(max, value));
     }
@@ -299,6 +532,7 @@
         state.lastMessage = `Level ${state.level} reached.`;
         state.messageTimer = 1.4;
         burst(ball.x, ball.y, "#ffe28f");
+        playLevelUpSound();
       } else {
         state.level = nextLevel;
       }
@@ -323,6 +557,7 @@
     }
 
     function startNewGame() {
+      armAudio();
       state.phase = "running";
       state.score = 0;
       state.lives = 3;
@@ -338,6 +573,7 @@
       resetBall();
       updateDifficulty();
       updateHud();
+      playStartSound();
     }
 
     function setPhase(nextPhase) {
@@ -346,14 +582,17 @@
     }
 
     function togglePause() {
+      armAudio();
       if (state.phase === "running") {
         setPhase("paused");
         state.lastMessage = "Paused.";
         state.messageTimer = 0.8;
+        playPauseSound(false);
       } else if (state.phase === "paused") {
         setPhase("running");
         state.lastMessage = "Back to juggling.";
         state.messageTimer = 0.8;
+        playPauseSound(true);
       } else if (state.phase === "ready" || state.phase === "gameover") {
         startNewGame();
       }
@@ -383,6 +622,7 @@
         : "Game over. Press Space or tap to play again.";
       state.messageTimer = 2.2;
       burst(ball.x, Math.min(ball.y, H - 20), "#f6c8d4", 18);
+      playMissSound(state.lives <= 0);
 
       if (state.score > state.best) {
         state.best = state.score;
@@ -417,10 +657,12 @@
         state.lastMessage = `Combo x${state.combo}. Keep it going!`;
         state.messageTimer = 1.5;
         burst(ball.x, ball.y, "#ffd57f", 24);
+        playComboSound();
       } else {
         state.lastMessage = HIT_MESSAGES[Math.floor(Math.random() * HIT_MESSAGES.length)];
         state.messageTimer = 1.1;
         burst(ball.x, ball.y, cat.isPlayer ? "#ff9a9a" : "#88c6ff");
+        playHitSound();
       }
 
       updateHud();
@@ -431,16 +673,20 @@
       statusPill.textContent = `Lives: ${state.lives}/3 | Level: ${state.level} | Combo: ${state.combo}`;
 
       if (state.phase === "running") {
-        hint.textContent = "Move Marshie May with A/D or Left/Right. Press P to pause, R to restart.";
+        hint.textContent = "Move Marshie May with A/D or Left/Right. Press P to pause, R to restart, M to toggle sound.";
       } else if (state.phase === "paused") {
-        hint.textContent = "Paused. Press P or Resume to continue.";
+        hint.textContent = "Paused. Press P or Resume to continue. Press M to toggle sound.";
       } else if (state.phase === "gameover") {
-        hint.textContent = "Game over. Press Space, Enter, or tap the canvas to restart.";
+        hint.textContent = "Game over. Press Space, Enter, or tap the canvas to restart. Press M to toggle sound.";
       } else {
-        hint.textContent = "Press Space, Enter, or tap the canvas to start.";
+        hint.textContent = "Press Space, Enter, or tap the canvas to start. Press M to toggle sound.";
       }
 
       pauseBtn.textContent = state.phase === "paused" ? "Resume" : "Pause";
+      soundBtn.textContent = audio.supported
+        ? `Sound: ${audio.enabled ? "On" : "Off"}`
+        : "Sound: N/A";
+      soundBtn.disabled = !audio.supported;
     }
 
     function updatePlayer(dt) {
@@ -809,7 +1055,9 @@
         return true;
       }
       if (state.phase === "paused") {
+        armAudio();
         setPhase("running");
+        playPauseSound(true);
         return true;
       }
       return false;
@@ -829,6 +1077,10 @@
       if (event.key === "r" || event.key === "R") {
         event.preventDefault();
         startNewGame();
+      }
+      if (event.key === "m" || event.key === "M") {
+        event.preventDefault();
+        toggleAudio();
       }
       if (event.key === " " || event.key === "Enter") {
         event.preventDefault();
@@ -863,6 +1115,10 @@
 
     restartBtn.addEventListener("click", () => {
       startNewGame();
+    });
+
+    soundBtn.addEventListener("click", () => {
+      toggleAudio();
     });
 
     canvas.addEventListener("pointerdown", (event) => {
